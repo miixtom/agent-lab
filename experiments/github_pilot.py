@@ -31,7 +31,7 @@ CLAIM=re.compile("PAIR_CLAIM V1 "+PAT)
 RESULT=re.compile("PAIR_RESULT V1 "+PAT+r" (OK|HALT) (.+)")
 REASONS=frozenset(("NO_KEY","KEY_OR_COST","COST_UNKNOWN_OR_NONZERO","WRONG_MODEL","RESPONSE",
                    "HTTP_401","HTTP_402","HTTP_403","HTTP_429","HTTP_OTHER","TRANSPORT_OR_JSON",
-                   "REDIRECT","SIZE","UNKNOWN_FAILURE"))
+                   "REDIRECT","SIZE","QUOTA_UNKNOWN","QUOTA_LIMIT","QUOTA_POLICY","UNKNOWN_FAILURE"))
 
 def require(ok,code):
     lab.check(ok,code)
@@ -114,7 +114,7 @@ def do_work(role,proposal,key,transport_factory=provider):
     if not key:return "HALT","NO_KEY"
     try:
         transport=transport_factory(key)
-        key_check(transport("key"))
+        key_check(transport("key"),needed=2 if role=="WORK" else 1)
         response=transport("chat",role,None if role=="WORK" else proposal)
         value=parse_response(response,MODELS[role=="REVIEW"])
         key_check(transport("key"))
@@ -126,7 +126,7 @@ def do_work(role,proposal,key,transport_factory=provider):
 def check_only(key,transport_factory=provider):
     # No inference, no claim, no raw account metadata in logs.
     require(bool(key),"NO_KEY")
-    key_check(transport_factory(key)("key"))
+    key_check(transport_factory(key)("key"),needed=2)
     return True
 
 def main(mode):
@@ -225,7 +225,7 @@ class Tests(unittest.TestCase):
                 if kind=="key":
                     from integrated_pilot import FIELDS
                     return {"data":{"is_free_tier":True,"is_management_key":False,
-                                    "is_provisioning_key":False,**dict.fromkeys(FIELDS,0)}}
+                                    "is_provisioning_key":False,**dict.fromkeys(FIELDS,0),"free_model_daily_requests":{"limit":50,"used":2,"remaining":48}}}
                 return {"model":MODELS[role=="REVIEW"],"usage":{"cost":0},
                         "choices":[{"finish_reason":"stop","message":{"role":"assistant",
                                      "content":encoded(oracle())}}]}
@@ -233,6 +233,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(do_work("WORK","-","FAKE",factory),("OK",encoded(oracle())))
         self.assertEqual(do_work("REVIEW",encoded(oracle()),"FAKE",factory),("OK",encoded(oracle())))
         self.assertEqual(calls[4],("chat","REVIEW",encoded(oracle())))
+    def test_quota_prevents_inference(self):
+        calls=[]
+        from integrated_pilot import FIELDS
+        def factory(key):
+            def transport(kind,*a):
+                calls.append(kind)
+                return {"data":{"is_free_tier":True,"is_management_key":False,
+                               "is_provisioning_key":False,**dict.fromkeys(FIELDS,0),
+                               "free_model_daily_requests":{"limit":50,"used":49,"remaining":1}}}
+            return transport
+        self.assertEqual(do_work("WORK","-","FAKE",factory),("HALT","QUOTA_LIMIT"))
+        self.assertEqual(calls,["key"])
     def test_readonly_diagnostic(self):
         calls=[]
         from integrated_pilot import FIELDS
@@ -240,7 +252,7 @@ class Tests(unittest.TestCase):
             def transport(kind,*a):
                 calls.append(kind)
                 return {"data":{"is_free_tier":True,"is_management_key":False,
-                               "is_provisioning_key":False,**dict.fromkeys(FIELDS,0)}}
+                               "is_provisioning_key":False,**dict.fromkeys(FIELDS,0),"free_model_daily_requests":{"limit":50,"used":2,"remaining":48}}}
             return transport
         self.assertTrue(check_only("FAKE",factory))
         self.assertEqual(calls,["key"])
