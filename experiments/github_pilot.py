@@ -81,7 +81,7 @@ def role_for(e,env):
             and i["user"]["id"]==lab.OWNER_ID and not i.get("pull_request"),"ISSUE")
     require(c["user"]["id"]==s["id"]==lab.OWNER_ID and c["user"]["type"]==s["type"]=="User"
             and c["author_association"]=="OWNER","ACTOR")
-    m=re.fullmatch(r"/lab PAIR-(WORK|REVIEW)",c.get("body",""))
+    m=re.fullmatch(r"/lab PAIR-(WORK|REVIEW|CHECK)",c.get("body",""))
     require(m is not None and type(c["id"]) is int and c["id"]>0,"COMMAND")
     run=env.get("GITHUB_RUN_ID","")
     require(re.fullmatch(r"[1-9][0-9]*",run),"RUN")
@@ -123,10 +123,22 @@ def do_work(role,proposal,key,transport_factory=provider):
         # Fixed allowlist only; never output raw response or exception details.
         return "HALT",str(e) if str(e) in REASONS else "UNKNOWN_FAILURE"
 
+def check_only(key,transport_factory=provider):
+    # No inference, no claim, no raw account metadata in logs.
+    require(bool(key),"NO_KEY")
+    key_check(transport_factory(key)("key"))
+    return True
+
 def main(mode):
     env=os.environ
     e=lab.strict_json(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
     role,event,run,rev=role_for(e,env)
+    if mode=="check":
+        require(role=="CHECK" and not env.get("GH_TOKEN"),"ISOLATION")
+        check_only(env.get("OPENROUTER_API_KEY"))
+        print("PAIR_KEY_ZERO_POLICY_OK")
+        return
+    require(role in ROLES,"ROLE")
     if mode=="claim":
         token=env["GH_TOKEN"]
         proposal=claim_plan(lab.read_ledger(token),role,event,run,rev,time.time())
@@ -221,6 +233,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(do_work("WORK","-","FAKE",factory),("OK",encoded(oracle())))
         self.assertEqual(do_work("REVIEW",encoded(oracle()),"FAKE",factory),("OK",encoded(oracle())))
         self.assertEqual(calls[4],("chat","REVIEW",encoded(oracle())))
+    def test_readonly_diagnostic(self):
+        calls=[]
+        from integrated_pilot import FIELDS
+        def factory(key):
+            def transport(kind,*a):
+                calls.append(kind)
+                return {"data":{"is_free_tier":True,"is_management_key":False,
+                               "is_provisioning_key":False,**dict.fromkeys(FIELDS,0)}}
+            return transport
+        self.assertTrue(check_only("FAKE",factory))
+        self.assertEqual(calls,["key"])
+        with self.assertRaises(lab.Denied):check_only(None,factory)
     def test_authorization(self):
         u={"id":lab.OWNER_ID,"type":"User"}
         e={"action":"created","repository":{"id":lab.REPO_ID,"private":False,"owner":u},
