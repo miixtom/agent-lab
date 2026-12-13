@@ -16,6 +16,7 @@ jobs:
     steps:
       - name: Check non-secret activation conditions
         env:
+          LIVE_PRESENT: ${{ vars.LAB_LIVE != '' }}
           LIVE_ENABLED: ${{ vars.LAB_LIVE == '1' }}
           STOP_ENABLED: ${{ vars.LAB_STOP == '1' }}
           OWNER_ASSOCIATION: ${{ github.event.comment.author_association == 'OWNER' }}
@@ -23,4 +24,5 @@ jobs:
           FIRST_ATTEMPT: ${{ github.run_attempt == '1' }}
           TASK_IN_ALLOWLIST: ${{ contains(fromJSON('["/lab LAB-0002","/lab LAB-0003","/lab LAB-0004","/lab LAB-0005"]'),'/lab LAB-0002') }}
         run: |
+          printf 'LIVE_PRESENT=%s\n' "$LIVE_PRESENT"
           printf 'LIVE_ENABLED=%s\nSTOP_ENABLED=%s\nOWNER_ASSOCIATION=%s\nNOT_PR=%s\nFIRST_ATTEMPT=%s\nTASK_IN_ALLOWLIST=%s\n' "$LIVE_ENABLED" "$STOP_ENABLED" "$OWNER_ASSOCIATION" "$NOT_PR" "$FIRST_ATTEMPT" "$TASK_IN_ALLOWLIST"
