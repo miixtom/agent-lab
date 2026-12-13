@@ -13,6 +13,7 @@ from pathlib import Path
 import lab
 from integrated_pilot import provider, key_check, parse_response, encoded, oracle, IDS
 from batch_validation import validate, compare
+from durable_host import MODELS
 
 ROLES=("WORK","REVIEW")
 OLD_SHA="488dcc5dc31b2643d757ec8f84f4631d7a5d2290"
@@ -115,7 +116,7 @@ def do_work(role,proposal,key,transport_factory=provider):
         transport=transport_factory(key)
         key_check(transport("key"))
         response=transport("chat",role,None if role=="WORK" else proposal)
-        value=parse_response(response,lab.MODELS[0 if role=="REVIEW" else 1])
+        value=parse_response(response,MODELS[role=="REVIEW"])
         key_check(transport("key"))
         return "OK",value
     except Exception as e:
@@ -204,6 +205,22 @@ class Tests(unittest.TestCase):
             def transport(*args):raise ValueError("fake-secret")
             return transport
         self.assertEqual(do_work("WORK","-","FAKE",factory),("HALT","UNKNOWN_FAILURE"))
+    def test_mock_pair_work_and_review(self):
+        calls=[]
+        def factory(key):
+            def transport(kind,role=None,proposal=None):
+                calls.append((kind,role,proposal))
+                if kind=="key":
+                    from integrated_pilot import FIELDS
+                    return {"data":{"is_free_tier":True,"is_management_key":False,
+                                    "is_provisioning_key":False,**dict.fromkeys(FIELDS,0)}}
+                return {"model":MODELS[role=="REVIEW"],"usage":{"cost":0},
+                        "choices":[{"finish_reason":"stop","message":{"role":"assistant",
+                                     "content":encoded(oracle())}}]}
+            return transport
+        self.assertEqual(do_work("WORK","-","FAKE",factory),("OK",encoded(oracle())))
+        self.assertEqual(do_work("REVIEW",encoded(oracle()),"FAKE",factory),("OK",encoded(oracle())))
+        self.assertEqual(calls[4],("chat","REVIEW",encoded(oracle())))
     def test_authorization(self):
         u={"id":lab.OWNER_ID,"type":"User"}
         e={"action":"created","repository":{"id":lab.REPO_ID,"private":False,"owner":u},
