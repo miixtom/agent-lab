@@ -1,26 +1,45 @@
-name: Synthetic handoff smoke
+name: Synthetic agent laboratory v0.2
 on:
+  push:
+    branches: [marian/lab-adapter-v02]
   issue_comment:
     types: [created]
 permissions: {}
 concurrency:
-  group: synthetic-lab-single-writer
+  group: synthetic-lab-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
+  offline:
+    if: github.event_name == 'push' && github.repository_id == '1495468326'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Fetch exact public revision
+        run: |
+          git init -q .
+          git fetch -q --depth=1 https://github.com/miixtom/agent-lab.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - run: python3 -m unittest -v
+      - run: python3 -c "import lab; assert lab.dry() == 'DRY_OK'"
   claim:
     if: >-
+      github.event_name == 'issue_comment' &&
       github.repository_id == '1495468326' &&
       github.event.sender.id == 81391189 &&
       github.event.comment.user.id == 81391189 &&
       github.event.comment.author_association == 'OWNER' &&
       github.event.issue.number == 1 &&
       !github.event.issue.pull_request &&
-      github.event.comment.body == '/lab LAB-0001' &&
+      (github.event.comment.body == '/lab LAB-DRY1' ||
+       (vars.LAB_LIVE == '1' && contains(fromJSON('["/lab LAB-0002","/lab LAB-0003","/lab LAB-0004","/lab LAB-0005"]'),github.event.comment.body))) &&
       vars.LAB_STOP != '1' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
       issues: write
+    outputs:
+      task: ${{ steps.claim.outputs.task }}
     steps:
       - name: Fetch exact public revision
         run: |
@@ -28,18 +47,20 @@ jobs:
           git fetch -q --depth=1 https://github.com/miixtom/agent-lab.git "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Record claim
+      - name: Claim fixed task
+        id: claim
         env:
           GH_TOKEN: ${{ github.token }}
           LAB_STOP: ${{ vars.LAB_STOP }}
-        run: python3 smoke.py claim
+          LAB_LIVE: ${{ vars.LAB_LIVE }}
+        run: python3 lab.py claim
   work:
     needs: claim
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions: {}
     outputs:
-      result: ${{ steps.work.outputs.result }}
+      result: ${{ steps.dry.outputs.result || steps.live.outputs.result }}
     steps:
       - name: Fetch exact public revision
         run: |
@@ -47,12 +68,24 @@ jobs:
           git fetch -q --depth=1 https://github.com/miixtom/agent-lab.git "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - run: python3 -m unittest -q test_smoke
-      - name: Execute deterministic task
-        id: work
+      - run: python3 -m unittest -q
+      - name: Dry adapter check without credentials
+        if: needs.claim.outputs.task == 'LAB-DRY1'
+        id: dry
         env:
+          LAB_TASK: ${{ needs.claim.outputs.task }}
           LAB_STOP: ${{ vars.LAB_STOP }}
-        run: python3 smoke.py work
+          LAB_LIVE: ${{ vars.LAB_LIVE }}
+        run: python3 lab.py dry
+      - name: One fixed model call
+        if: needs.claim.outputs.task != 'LAB-DRY1' && vars.LAB_LIVE == '1'
+        id: live
+        env:
+          LAB_TASK: ${{ needs.claim.outputs.task }}
+          LAB_STOP: ${{ vars.LAB_STOP }}
+          LAB_LIVE: ${{ vars.LAB_LIVE }}
+          OPENROUTER_API_KEY: ${{ secrets.LAB_OPENROUTER_KEY }}
+        run: python3 lab.py live
   publish:
     needs: [claim, work]
     runs-on: ubuntu-latest
@@ -69,6 +102,8 @@ jobs:
       - name: Publish fixed result
         env:
           GH_TOKEN: ${{ github.token }}
+          LAB_TASK: ${{ needs.claim.outputs.task }}
           LAB_RESULT: ${{ needs.work.outputs.result }}
           LAB_STOP: ${{ vars.LAB_STOP }}
-        run: python3 smoke.py publish
+          LAB_LIVE: ${{ vars.LAB_LIVE }}
+        run: python3 lab.py publish
