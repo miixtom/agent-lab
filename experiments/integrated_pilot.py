@@ -40,14 +40,22 @@ def digest(x):
 def zero(x):
     return type(x) in (int, float) and x == 0
 
-def key_check(obj):
+def key_check(obj, *, needed=0):
     d = obj.get("data") if isinstance(obj, dict) else None
     require(isinstance(d, dict) and d.get("is_free_tier") is True
             and d.get("is_management_key") is False
             and d.get("is_provisioning_key") is False
             and all(zero(d.get(k)) for k in FIELDS), "KEY_OR_COST")
-    # GET /key documents monetary usage, not a reliable free-request counter.
-    # A separate trusted admission layer must establish available quota.
+    # Current provider documentation includes free_model_daily_requests.
+    # Treat a missing/malformed live field as unavailable, not unlimited.
+    q=d.get("free_model_daily_requests")
+    require(type(q) is dict and all(type(q.get(k)) is int and q[k]>=0
+            for k in ("limit","used","remaining"))
+            and q["limit"]>0 and q["used"]+q["remaining"]==q["limit"],"QUOTA_UNKNOWN")
+    require(type(needed) is int and 0<=needed<=2,"QUOTA_POLICY")
+    if needed:
+        require(q["remaining"]>=needed and q["used"]+needed<=40,"QUOTA_LIMIT")
+    return q["remaining"]
 
 def oracle():
     out = []
@@ -123,7 +131,7 @@ def phase(store, *, task, event, revision, role, clock, authorize, transport):
                               "AND revision=? AND input_hash=?", (task,revision,ih)).fetchone()
         require(prev is not None,"HANDOFF")
         proposal=encoded(validate(prev[0],IDS))
-    key_check(transport("key"))
+    key_check(transport("key"),needed=2 if role=="WORK" else 1)
     model=MODELS[role=="REVIEW"]
     store.reserve(event=event,task=task,revision=revision,input_hash=ih,model=model,role=role,
                   now=clock(),admission=True)
@@ -163,7 +171,7 @@ class Tests(unittest.TestCase):
     def mock(self,kind,role=None,proposal=None):
         self.calls.append(kind)
         if kind=="key":return {"data":{"is_free_tier":True,"is_management_key":False,
-                                      "is_provisioning_key":False,**dict.fromkeys(FIELDS,0)}}
+                                      "is_provisioning_key":False,**dict.fromkeys(FIELDS,0),"free_model_daily_requests":{"limit":50,"used":2,"remaining":48}}}
         if role=="REVIEW":self.assertEqual(proposal,encoded(self.answers))
         return {"model":MODELS[role=="REVIEW"],"usage":{"cost":0},
                 "choices":[{"finish_reason":"stop","message":{"role":"assistant","content":encoded(self.answers)}}]}
@@ -197,6 +205,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.run_phase(transport=lost)["state"],"UNCERTAIN")
         self.s.close();self.s=Store(self.path);self.now=115
         with self.assertRaises(Denied):self.run_phase(event="E2")
+    def test_quota_limits(self):
+        for quota in (None,{"limit":50,"used":49,"remaining":1},
+                      {"limit":50,"used":40,"remaining":10},
+                      {"limit":50,"used":2,"remaining":49},
+                      {"limit":True,"used":0,"remaining":1}):
+            def bad(*a):
+                r=self.mock(*a)
+                r["data"]["free_model_daily_requests"]=quota
+                return r
+            with self.assertRaises(Denied):self.run_phase(transport=bad)
+        self.assertEqual(self.calls.count("chat"),0)
+        self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0],0)
     def test_bad_key_no_reservation(self):
         with self.assertRaises(Denied):self.run_phase(transport=lambda *a:{"data":{}})
         self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0],0)
