@@ -1,0 +1,18 @@
+name: Paired pilot offline verification
+on:
+  push:
+    branches: [marian/paired-pilot]
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Fetch exact public revision
+        run: |
+          git init -q .
+          git fetch -q --depth=1 https://github.com/miixtom/agent-lab.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Offline paired handoff and recovery tests
+        run: node --input-type=module -e 'import {selftest as p} from "./experiments/paired_pilot.mjs"; import {selftest as r} from "./experiments/recovery_policy.mjs"; console.log("PAIR",await p(),"RECOVERY",r())'
