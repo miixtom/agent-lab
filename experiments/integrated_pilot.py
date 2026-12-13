@@ -115,6 +115,8 @@ def phase(store, *, task, event, revision, role, clock, authorize, transport):
     require(role in ("WORK","REVIEW"), "ROLE")
     ih=digest({"cases":CASES,"system":SYSTEM,"models":MODELS})
     require(authorize(task,event,revision,role,ih) is True,"ADMISSION")
+    with store.transaction():
+        require(not store.clock(clock()),"STOP")
     proposal=None
     if role=="REVIEW":
         prev=store.db.execute("SELECT answer FROM attempts WHERE task=? AND role='WORK' AND state='VERIFIED' "
@@ -204,7 +206,7 @@ class Tests(unittest.TestCase):
     def test_stop(self):
         self.s.stop(self.now)
         with self.assertRaises(Denied):self.run_phase()
-        self.assertEqual(self.calls.count("chat"),0)
+        self.assertEqual(self.calls,[])
     def test_replay(self):
         self.run_phase();self.now=115
         with self.assertRaises(Denied):self.run_phase()
