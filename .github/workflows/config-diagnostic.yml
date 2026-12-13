@@ -1,0 +1,26 @@
+name: Lab configuration diagnostic
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  diagnose:
+    if: >-
+      github.repository_id == '1495468326' &&
+      github.event.sender.id == 81391189 &&
+      github.event.comment.user.id == 81391189 &&
+      github.event.comment.body == '/lab DIAG-CONFIG' &&
+      github.event.issue.number == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check non-secret activation conditions
+        env:
+          LIVE_ENABLED: ${{ vars.LAB_LIVE == '1' }}
+          STOP_ENABLED: ${{ vars.LAB_STOP == '1' }}
+          OWNER_ASSOCIATION: ${{ github.event.comment.author_association == 'OWNER' }}
+          NOT_PR: ${{ !github.event.issue.pull_request }}
+          FIRST_ATTEMPT: ${{ github.run_attempt == '1' }}
+          TASK_IN_ALLOWLIST: ${{ contains(fromJSON('["/lab LAB-0002","/lab LAB-0003","/lab LAB-0004","/lab LAB-0005"]'),'/lab LAB-0002') }}
+        run: |
+          printf 'LIVE_ENABLED=%s\nSTOP_ENABLED=%s\nOWNER_ASSOCIATION=%s\nNOT_PR=%s\nFIRST_ATTEMPT=%s\nTASK_IN_ALLOWLIST=%s\n' "$LIVE_ENABLED" "$STOP_ENABLED" "$OWNER_ASSOCIATION" "$NOT_PR" "$FIRST_ATTEMPT" "$TASK_IN_ALLOWLIST"
