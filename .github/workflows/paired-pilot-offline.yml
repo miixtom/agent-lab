@@ -15,4 +15,4 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Offline paired handoff and recovery tests
-        run: node --input-type=module -e 'import {selftest as p} from "./experiments/paired_pilot.mjs"; import {selftest as r} from "./experiments/recovery_policy.mjs"; import {selftest as c} from "./experiments/continuation_policy.mjs"; console.log("PAIR",await p(),"RECOVERY",r(),"CONTINUATION",c())'
+        run: node --input-type=module -e 'import {selftest as p} from "./experiments/paired_pilot.mjs"; import {selftest as r} from "./experiments/recovery_policy.mjs"; import {selftest as c} from "./experiments/continuation_policy.mjs"; import {selftest as z} from "./experiments/reconciliation_policy.mjs"; console.log("PAIR",await p(),"RECOVERY",r(),"CONTINUATION",c(),"RECONCILIATION",z())'
