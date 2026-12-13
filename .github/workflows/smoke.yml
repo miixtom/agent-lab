@@ -1,0 +1,74 @@
+name: Synthetic handoff smoke
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+concurrency:
+  group: synthetic-lab-single-writer
+  cancel-in-progress: false
+jobs:
+  claim:
+    if: >-
+      github.repository_id == '1495468326' &&
+      github.event.sender.id == 81391189 &&
+      github.event.comment.user.id == 81391189 &&
+      github.event.comment.author_association == 'OWNER' &&
+      github.event.issue.number == 1 &&
+      !github.event.issue.pull_request &&
+      github.event.comment.body == '/lab LAB-0001' &&
+      vars.LAB_STOP != '1' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - name: Fetch exact public revision
+        run: |
+          git init -q .
+          git fetch -q --depth=1 https://github.com/miixtom/agent-lab.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Record claim
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAB_STOP: ${{ vars.LAB_STOP }}
+        run: python3 smoke.py claim
+  work:
+    needs: claim
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    outputs:
+      result: ${{ steps.work.outputs.result }}
+    steps:
+      - name: Fetch exact public revision
+        run: |
+          git init -q .
+          git fetch -q --depth=1 https://github.com/miixtom/agent-lab.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - run: python3 -m unittest -q test_smoke
+      - name: Execute deterministic task
+        id: work
+        env:
+          LAB_STOP: ${{ vars.LAB_STOP }}
+        run: python3 smoke.py work
+  publish:
+    needs: [claim, work]
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - name: Fetch exact public revision
+        run: |
+          git init -q .
+          git fetch -q --depth=1 https://github.com/miixtom/agent-lab.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Publish fixed result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAB_RESULT: ${{ needs.work.outputs.result }}
+          LAB_STOP: ${{ vars.LAB_STOP }}
+        run: python3 smoke.py publish
