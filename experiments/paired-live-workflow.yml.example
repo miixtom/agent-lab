@@ -13,6 +13,32 @@ env:
   LAB_STOP: ${{ vars.LAB_STOP }}
   LAB_PAIR_APPROVED_SHA: ${{ vars.LAB_PAIR_APPROVED_SHA }}
 jobs:
+  check:
+    if: >-
+      github.repository_id == '1495468326' &&
+      github.event.sender.id == 81391189 &&
+      github.event.comment.user.id == 81391189 &&
+      github.event.comment.author_association == 'OWNER' &&
+      github.event.issue.number == 1 &&
+      !github.event.issue.pull_request &&
+      github.event.comment.body == '/lab PAIR-CHECK' &&
+      vars.LAB_LIVE == '1' && vars.LAB_STOP != '1' &&
+      vars.LAB_PAIR_APPROVED_SHA == github.sha &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Fetch exact reviewed public revision
+        run: |
+          git init -q .
+          git fetch -q --depth=1 https://github.com/miixtom/agent-lab.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Read current key policy only
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.LAB_OPENROUTER_KEY }}
+        run: python3 -B experiments/github_pilot.py check
   claim:
     if: >-
       github.repository_id == '1495468326' &&
