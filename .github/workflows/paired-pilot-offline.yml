@@ -26,3 +26,6 @@ jobs:
         run: PYTHONPATH=. python3 -B experiments/github_pilot.py test
       - name: V2 recovery route and error-phase regression
         run: PYTHONPATH=. python3 -B experiments/recovery_live.py test
+
+      - name: One-shot cooperative review regression
+        run: PYTHONPATH=. python3 -B experiments/coop_live.py test
