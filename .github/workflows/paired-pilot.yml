@@ -1,5 +1,5 @@
-# V2 recovery: preserves V1 incident, requires fresh approved SHA.
-name: V2 bounded route recovery
+# V3 cooperation: one fresh external review, preserves V1 and V2 incidents.
+name: V3 one-shot cooperative review
 on:
   issue_comment:
     types: [created]
@@ -21,7 +21,7 @@ jobs:
       github.event.comment.author_association == 'OWNER' &&
       github.event.issue.number == 1 &&
       !github.event.issue.pull_request &&
-      github.event.comment.body == '/lab RECOVER-CHECK' &&
+      github.event.comment.body == '/lab COOP-CHECK' &&
       vars.LAB_LIVE == '1' && vars.LAB_STOP != '1' &&
       vars.LAB_PAIR_APPROVED_SHA == github.sha &&
       github.run_attempt == 1
@@ -38,7 +38,7 @@ jobs:
       - name: Read current key policy only
         env:
           OPENROUTER_API_KEY: ${{ secrets.LAB_OPENROUTER_KEY }}
-        run: python3 -B experiments/recovery_live.py check
+        run: python3 -B experiments/coop_live.py check
   claim:
     if: >-
       github.repository_id == '1495468326' &&
@@ -47,7 +47,7 @@ jobs:
       github.event.comment.author_association == 'OWNER' &&
       github.event.issue.number == 1 &&
       !github.event.issue.pull_request &&
-      (github.event.comment.body == '/lab RECOVER-WORK' || github.event.comment.body == '/lab RECOVER-REVIEW') &&
+      github.event.comment.body == '/lab COOP-REVIEW' &&
       vars.LAB_LIVE == '1' && vars.LAB_STOP != '1' &&
       vars.LAB_PAIR_APPROVED_SHA == github.sha &&
       github.run_attempt == 1
@@ -69,7 +69,7 @@ jobs:
         id: claim
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B experiments/recovery_live.py claim
+        run: python3 -B experiments/coop_live.py claim
   work:
     needs: claim
     runs-on: ubuntu-latest
@@ -91,7 +91,7 @@ jobs:
           LAB_ROLE: ${{ needs.claim.outputs.role }}
           LAB_PROPOSAL: ${{ needs.claim.outputs.proposal }}
           OPENROUTER_API_KEY: ${{ secrets.LAB_OPENROUTER_KEY }}
-        run: python3 -B experiments/recovery_live.py work
+        run: python3 -B experiments/coop_live.py work
   publish:
     needs: [claim, work]
     runs-on: ubuntu-latest
@@ -111,4 +111,4 @@ jobs:
           LAB_ROLE: ${{ needs.claim.outputs.role }}
           LAB_RESULT_STATE: ${{ needs.work.outputs.state }}
           LAB_RESULT_VALUE: ${{ needs.work.outputs.value }}
-        run: python3 -B experiments/recovery_live.py publish
+        run: python3 -B experiments/coop_live.py publish
