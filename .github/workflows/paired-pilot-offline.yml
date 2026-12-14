@@ -1,7 +1,7 @@
 name: Paired pilot offline verification
 on:
   push:
-    branches: [marian/paired-pilot]
+    branches: [marian/paired-pilot, marian/repair-route]
 permissions: {}
 jobs:
   test:
@@ -24,3 +24,5 @@ jobs:
         run: python3 -B experiments/integrated_pilot.py -v
       - name: Durable GitHub protocol and role-binding tests
         run: PYTHONPATH=. python3 -B experiments/github_pilot.py test
+      - name: V2 recovery route and error-phase regression
+        run: PYTHONPATH=. python3 -B experiments/recovery_live.py test
