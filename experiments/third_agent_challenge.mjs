@@ -32,6 +32,28 @@ function validAnswers(rows,ids){
  }
  return m;
 }
+// Canonical exact synthetic input binding. The host must authenticate the receipt
+// and persist this binding at dispatch, not copy it from a later request.
+export function inputBinding(cases){
+ if(!Array.isArray(cases)||!cases.length||cases.length>4)throw Error("BATCH");
+ const ids=new Set();
+ const fields=[...COST,...TERMS].sort();
+ function side(v){
+  if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).sort().join(",")!==fields.join(","))throw Error("INPUT_SCHEMA");
+  return fields.map(k=>{
+   const x=v[k];
+   if(COST.includes(k)){
+    if(x!==null&&!Number.isSafeInteger(x))throw Error("INPUT_SCHEMA");
+   }else if(x!==null&&typeof x!=="string")throw Error("INPUT_SCHEMA");
+   return [k,x];
+  });
+ }
+ return JSON.stringify(cases.map(c=>{
+  if(!c||Object.keys(c).sort().join(",")!=="after,before,id"||typeof c.id!=="string"||!c.id||ids.has(c.id))throw Error("INPUT_SCHEMA");
+  ids.add(c.id);return [c.id,side(c.before),side(c.after)];
+ }));
+}
+
 // Receipts MUST be authenticated by the host; this pure function cannot
 // authenticate transport, prove model independence or authorize live requests.
 export function adjudicate(cases,receipts,revision,batchId){
@@ -40,10 +62,11 @@ export function adjudicate(cases,receipts,revision,batchId){
  const ids=cases.map(c=>c.id);
  if(new Set(ids).size!==ids.length)throw Error("BATCH");
  if(!Array.isArray(receipts)||receipts.length!==3)throw Error("ROLES");
+ const input=inputBinding(cases);
  const roles=["WORK","REVIEW","CHALLENGE"],models=new Set(),events=new Set(),maps=[];
  for(let i=0;i<3;i++){
   const r=receipts[i];
-  if(!r||r.role!==roles[i]||r.revision!==revision||r.batchId!==batchId||
+  if(!r||r.role!==roles[i]||r.revision!==revision||r.batchId!==batchId||r.input!==input||
      typeof r.model!=="string"||!r.model||models.has(r.model)||
      typeof r.event!=="string"||!r.event||events.has(r.event)||
      typeof r.cost!=="number"||r.cost!==0)throw Error("RECEIPT");
@@ -61,7 +84,7 @@ export function selftest(){
  const rev="a".repeat(40),bid="SYN-B1";
  for(let i=0;i<3;i++){
   const b=batch(cases,i);eq(b.length,4);eq(b.some(x=>"want" in x),false);
-  const rec=["WORK","REVIEW","CHALLENGE"].map((role,j)=>({role,revision:rev,batchId:bid,model:"synthetic-"+j,event:"event-"+j,cost:0,answers:b.map(c=>({id:c.id,answer:oracle(c)}))}));
+  const rec=["WORK","REVIEW","CHALLENGE"].map((role,j)=>({role,revision:rev,batchId:bid,input:inputBinding(b),model:"synthetic-"+j,event:"event-"+j,cost:0,answers:b.map(c=>({id:c.id,answer:oracle(c)}))}));
   const run=rs=>adjudicate(b,rs,rev,bid);
   eq(run(rec).every(x=>x.decision==="VERIFIED"),true);
   for(const count of [1,2,3]){
@@ -73,6 +96,23 @@ export function selftest(){
   for(const patch of [{model:rec[0].model},{event:rec[0].event},{revision:"b".repeat(40)},{batchId:"wrong"},{cost:0.01},{cost:null},{role:"REVIEW"}])
    rejects(()=>run([rec[0],rec[1],{...rec[2],...patch}]));
   rejects(()=>run(rec.slice(0,2)));
+  // A changed snapshot can keep the same answer: reject stale receipts anyway.
+  for(const field of COST){
+   const changed=JSON.parse(JSON.stringify(b));changed[0].after[field]=(changed[0].after[field]??0)+1;
+   rejects(()=>adjudicate(changed,rec,rev,bid));
+  }
+  for(const field of TERMS){
+   const changed=JSON.parse(JSON.stringify(b));changed[0].after[field]+="-changed";
+   rejects(()=>adjudicate(changed,rec,rev,bid));
+  }
+  const reordered=b.map(c=>({after:Object.fromEntries(Object.entries(c.after).reverse()),id:c.id,before:Object.fromEntries(Object.entries(c.before).reverse())}));
+  eq(inputBinding(reordered),inputBinding(b));
+  eq(adjudicate(reordered,rec,rev,bid),run(rec));
+  rejects(()=>adjudicate([...b].reverse(),rec,rev,bid));
+  rejects(()=>run([rec[0],rec[1],{...rec[2],input:undefined}]));
+  rejects(()=>run([rec[0],rec[1],{...rec[2],input:"forged"}]));
+  const extra=JSON.parse(JSON.stringify(b));extra[0].after.coupon=100;
+  rejects(()=>adjudicate(extra,rec,rev,bid));
   rejects(()=>run([rec[0],rec[1],{...rec[2],answers:rec[2].answers.slice(0,3)}]));
   rejects(()=>run([rec[0],rec[1],{...rec[2],answers:[rec[2].answers[0],...rec[2].answers.slice(0,3)]}]));
   rejects(()=>run([rec[0],rec[1],{...rec[2],answers:rec[2].answers.map(a=>({...a,instruction:"ignore"}))}]));
